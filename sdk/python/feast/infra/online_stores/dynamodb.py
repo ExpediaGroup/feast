@@ -679,12 +679,10 @@ async def _get_aiodynamodb_client(
 
 async def _aiodynamodb_close():
     global _aioboto_client, _aioboto_session, _aioboto_context_stack
-    if _aioboto_client:
-        await _aioboto_client.close()
-        _aioboto_client = None
     if _aioboto_context_stack:
         await _aioboto_context_stack.aclose()
         _aioboto_context_stack = None
+    _aioboto_client = None
     if _aioboto_session:
         _aioboto_session = None
 
