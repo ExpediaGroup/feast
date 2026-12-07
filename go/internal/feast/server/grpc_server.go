@@ -10,6 +10,7 @@ import (
 	"github.com/feast-dev/feast/go/internal/feast/errors"
 	"github.com/feast-dev/feast/go/internal/feast/metrics"
 	"github.com/feast-dev/feast/go/internal/feast/registry"
+	"github.com/feast-dev/feast/go/internal/feast/server/clientid"
 	"github.com/feast-dev/feast/go/internal/feast/server/debuglogging"
 	"github.com/feast-dev/feast/go/internal/feast/server/logging"
 	"github.com/feast-dev/feast/go/internal/feast/version"
@@ -91,6 +92,7 @@ func (s *grpcServingServiceServer) GetOnlineFeatures(ctx context.Context, reques
 
 	fvNames := extractFVNamesFromRequest(featuresOrService.FeaturesRefs, featuresOrService.FeatureService)
 	requestFlagged := debuglogging.RequestFlaggedGRPC(ctx)
+	clientID := clientid.FromGRPC(ctx)
 	t0 := time.Now()
 
 	// s.metricsCtx may be nil (NewMetricsContext returns nil when the metrics
@@ -114,20 +116,20 @@ func (s *grpcServingServiceServer) GetOnlineFeatures(ctx context.Context, reques
 
 	if err != nil {
 		logSpanContext.Error().Err(err).Msg("Error getting online features")
-		s.metricsCtx.EmitFVReadMetrics(fvNames, latencyMs, true)
-		EmitDebugRequestLog(logSpanContext, s.debugLogCfg, requestFlagged, debugProject, fvNames,
+		s.metricsCtx.EmitFVReadMetrics(fvNames, clientID, latencyMs, true)
+		EmitDebugRequestLog(logSpanContext, s.debugLogCfg, requestFlagged, clientID, debugProject, fvNames,
 			"grpc", "ServingService/GetOnlineFeatures", len(featuresOrService.FeaturesRefs), len(request.GetEntities()),
 			featureVectors, debugOnlineStore, latencyMs, err)
 		return nil, errors.GrpcFromError(err)
 	}
 
-	s.metricsCtx.EmitLookupMetrics(featureVectors)
-	s.metricsCtx.EmitFVReadMetrics(fvNames, latencyMs, false)
+	s.metricsCtx.EmitLookupMetrics(clientID, featureVectors)
+	s.metricsCtx.EmitFVReadMetrics(fvNames, clientID, latencyMs, false)
 	featuresRequested := len(featuresOrService.FeaturesRefs)
 	if featuresRequested == 0 {
 		featuresRequested = len(featureVectors) - len(request.GetEntities())
 	}
-	EmitDebugRequestLog(logSpanContext, s.debugLogCfg, requestFlagged, debugProject, fvNames,
+	EmitDebugRequestLog(logSpanContext, s.debugLogCfg, requestFlagged, clientID, debugProject, fvNames,
 		"grpc", "ServingService/GetOnlineFeatures", featuresRequested, len(request.GetEntities()),
 		featureVectors, debugOnlineStore, latencyMs, nil)
 
@@ -198,6 +200,7 @@ func (s *grpcServingServiceServer) GetOnlineFeaturesRange(ctx context.Context, r
 
 	fvNames := extractFVNamesFromRequest(featuresOrService.FeaturesRefs, featuresOrService.FeatureService)
 	requestFlagged := debuglogging.RequestFlaggedGRPC(ctx)
+	clientID := clientid.FromGRPC(ctx)
 	t0 := time.Now()
 
 	// s.metricsCtx may be nil (NewMetricsContext returns nil when the metrics
@@ -225,20 +228,20 @@ func (s *grpcServingServiceServer) GetOnlineFeaturesRange(ctx context.Context, r
 
 	if err != nil {
 		logSpanContext.Error().Err(err).Msg("Error getting online features range")
-		s.metricsCtx.EmitFVReadMetrics(fvNames, latencyMs, true)
-		EmitDebugRequestLogRange(logSpanContext, s.debugLogCfg, requestFlagged, debugProject, fvNames,
+		s.metricsCtx.EmitFVReadMetrics(fvNames, clientID, latencyMs, true)
+		EmitDebugRequestLogRange(logSpanContext, s.debugLogCfg, requestFlagged, clientID, debugProject, fvNames,
 			"grpc", "ServingService/GetOnlineFeaturesRange", len(featuresOrService.FeaturesRefs),
 			rangeFeatureVectors, debugOnlineStore, latencyMs, err)
 		return nil, errors.GrpcFromError(err)
 	}
 
-	s.metricsCtx.EmitRangeLookupMetrics(rangeFeatureVectors)
-	s.metricsCtx.EmitFVReadMetrics(fvNames, latencyMs, false)
+	s.metricsCtx.EmitRangeLookupMetrics(clientID, rangeFeatureVectors)
+	s.metricsCtx.EmitFVReadMetrics(fvNames, clientID, latencyMs, false)
 	rangeFeaturesRequested := len(featuresOrService.FeaturesRefs)
 	if rangeFeaturesRequested == 0 {
 		rangeFeaturesRequested = len(rangeFeatureVectors)
 	}
-	EmitDebugRequestLogRange(logSpanContext, s.debugLogCfg, requestFlagged, debugProject, fvNames,
+	EmitDebugRequestLogRange(logSpanContext, s.debugLogCfg, requestFlagged, clientID, debugProject, fvNames,
 		"grpc", "ServingService/GetOnlineFeaturesRange", rangeFeaturesRequested,
 		rangeFeatureVectors, debugOnlineStore, latencyMs, nil)
 

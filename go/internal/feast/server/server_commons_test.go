@@ -34,7 +34,7 @@ func TestNewLookupAggregator_NilWhenMissingKeyMetricsDisabled(t *testing.T) {
 		Client:                   &fakeStatsdClient{},
 		SampleRate:               1.0,
 	}
-	assert.Nil(t, mc.NewLookupAggregator())
+	assert.Nil(t, mc.NewLookupAggregator("test-client"))
 }
 
 func TestNewLookupAggregator_NonNilWhenMissingKeyMetricsEnabled(t *testing.T) {
@@ -47,7 +47,7 @@ func TestNewLookupAggregator_NonNilWhenMissingKeyMetricsEnabled(t *testing.T) {
 		Client:                   &fakeStatsdClient{},
 		SampleRate:               1.0,
 	}
-	assert.NotNil(t, mc.NewLookupAggregator())
+	assert.NotNil(t, mc.NewLookupAggregator("test-client"))
 }
 
 func TestNewMetricsContext_FVReadMetricsNilWhenFVMetricsDisabled(t *testing.T) {
@@ -74,7 +74,7 @@ func TestNewMetricsContext_LookupMetricsDisabledWhenMissingKeyMetricsDisabled(t 
 	assert.NotNil(t, mc)
 	assert.NotNil(t, mc.FVReadMetrics)
 	assert.False(t, mc.MissingKeyMetricsEnabled)
-	assert.Nil(t, mc.NewLookupAggregator())
+	assert.Nil(t, mc.NewLookupAggregator("test-client"))
 }
 
 func sortedStrings(s []string) []string {
@@ -120,7 +120,7 @@ func TestEmitDebugRequestLog_NotEmittedWhenShouldEmitFalse(t *testing.T) {
 	var buf bytes.Buffer
 	logger := zerolog.New(&buf)
 
-	EmitDebugRequestLog(logger, debuglogging.Config{Enabled: false, SampleRate: 0}, false,
+	EmitDebugRequestLog(logger, debuglogging.Config{Enabled: false, SampleRate: 0}, false, "test-client",
 		"p13n", []string{"customer_profile"}, "http", "/get-online-features",
 		1, 0, nil, "cassandra", 4.2, nil)
 
@@ -134,7 +134,7 @@ func TestEmitDebugRequestLog_EmittedWhenRequestFlagged(t *testing.T) {
 		{Name: "f1", Statuses: []serving.FieldStatus{serving.FieldStatus_NULL_VALUE}},
 	}
 
-	EmitDebugRequestLog(logger, debuglogging.Config{Enabled: false, SampleRate: 0}, true,
+	EmitDebugRequestLog(logger, debuglogging.Config{Enabled: false, SampleRate: 0}, true, "test-client",
 		"p13n", []string{"customer_profile"}, "http", "/get-online-features",
 		1, 0, vectors, "cassandra", 4.2, nil)
 
@@ -143,6 +143,7 @@ func TestEmitDebugRequestLog_EmittedWhenRequestFlagged(t *testing.T) {
 	assert.Equal(t, "feature_view_request_debug_log", decoded["event"])
 	assert.Equal(t, float64(1), decoded["null_field_count"])
 	assert.Equal(t, "cassandra", decoded["online_store_type"])
+	assert.Equal(t, "test-client", decoded["client_id"])
 }
 
 func TestEmitDebugRequestLog_ExcludesEntityColumnsFromReturnedCount(t *testing.T) {
@@ -156,7 +157,7 @@ func TestEmitDebugRequestLog_ExcludesEntityColumnsFromReturnedCount(t *testing.T
 
 	// entityKeyCount = 1, so features_returned_count must be 2 - 1 = 1,
 	// matching features_requested (1) rather than the raw column count (2).
-	EmitDebugRequestLog(logger, debuglogging.Config{Enabled: false, SampleRate: 0}, true,
+	EmitDebugRequestLog(logger, debuglogging.Config{Enabled: false, SampleRate: 0}, true, "test-client",
 		"p13n", []string{"driver_hourly_stats"}, "http", "/get-online-features",
 		1, 1, vectors, "cassandra", 4.2, nil)
 
@@ -172,7 +173,7 @@ func TestEmitDebugRequestLog_ReturnedCountClampsAtZeroOnError(t *testing.T) {
 
 	// Error path: featureVectors is nil (len 0) but entityKeyCount is 2;
 	// features_returned_count must clamp to 0, not go negative.
-	EmitDebugRequestLog(logger, debuglogging.Config{Enabled: false, SampleRate: 0}, true,
+	EmitDebugRequestLog(logger, debuglogging.Config{Enabled: false, SampleRate: 0}, true, "test-client",
 		"p13n", []string{"driver_hourly_stats"}, "http", "/get-online-features",
 		1, 2, nil, "cassandra", 4.2, assert.AnError)
 
@@ -188,7 +189,7 @@ func TestEmitDebugRequestLogRange_EmittedWhenRequestFlagged(t *testing.T) {
 		{Name: "f1", RangeStatuses: [][]serving.FieldStatus{{serving.FieldStatus_OUTSIDE_MAX_AGE}}},
 	}
 
-	EmitDebugRequestLogRange(logger, debuglogging.Config{Enabled: false, SampleRate: 0}, true,
+	EmitDebugRequestLogRange(logger, debuglogging.Config{Enabled: false, SampleRate: 0}, true, "test-client",
 		"p13n", []string{"customer_profile"}, "http", "/get-online-features-range",
 		1, vectors, "cassandra", 4.2, nil)
 

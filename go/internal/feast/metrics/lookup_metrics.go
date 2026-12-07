@@ -24,8 +24,10 @@ type LookupMetricsAggregator struct {
 	sampleRate       float64
 }
 
+// NewLookupMetricsAggregator creates an aggregator for one request. clientID is
+// the caller's normalized client id (see server/clientid).
 func NewLookupMetricsAggregator(
-	project, onlineStore string,
+	project, onlineStore, clientID string,
 	client StatsdClient,
 	sampleRate float64,
 ) *LookupMetricsAggregator {
@@ -41,6 +43,7 @@ func NewLookupMetricsAggregator(
 		baseTags: []string{
 			"project:" + project,
 			"online_store_type:" + onlineStore,
+			"client_id:" + clientID,
 		},
 		client:     client,
 		sampleRate: sampleRate,

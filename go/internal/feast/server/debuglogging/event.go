@@ -6,6 +6,7 @@ import "github.com/rs/zerolog"
 // per the schema in docs/superpowers/specs/2026-07-06-feature-view-request-debug-logging-design.md.
 type RequestEvent struct {
 	Project               string
+	ClientID              string
 	FeatureViews          []string
 	RequestPath           string
 	Transport             string
@@ -26,6 +27,7 @@ func Emit(logger zerolog.Logger, event RequestEvent) {
 	e := logger.Info().
 		Str("event", "feature_view_request_debug_log").
 		Str("project", event.Project).
+		Str("client_id", event.ClientID).
 		Strs("feature_view", event.FeatureViews).
 		Str("request_path", event.RequestPath).
 		Str("transport", event.Transport).
