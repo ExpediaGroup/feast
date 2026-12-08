@@ -423,6 +423,7 @@ func (s *HttpServer) getOnlineFeatures(w http.ResponseWriter, r *http.Request) {
 	fvNames := extractFVNamesFromRequest(request.Features, featureService)
 	requestFlagged := debuglogging.RequestFlaggedHTTP(r.Header)
 	clientID := clientid.FromHTTP(r.Header)
+	span.SetTag(clientid.SpanTag, clientID)
 	t0 := time.Now()
 
 	// s.metricsCtx may be nil (NewMetricsContext returns nil when the metrics
@@ -459,7 +460,7 @@ func (s *HttpServer) getOnlineFeatures(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.metricsCtx.EmitLookupMetrics(clientID, featureVectors)
+	s.metricsCtx.EmitLookupMetrics(featureVectors)
 	s.metricsCtx.EmitFVReadMetrics(fvNames, clientID, latencyMs, false)
 	featuresRequested := len(request.Features)
 	if featuresRequested == 0 {
@@ -652,6 +653,7 @@ func (s *HttpServer) getOnlineFeaturesRange(w http.ResponseWriter, r *http.Reque
 	fvNames := extractFVNamesFromRequest(request.Features, featureService)
 	requestFlagged := debuglogging.RequestFlaggedHTTP(r.Header)
 	clientID := clientid.FromHTTP(r.Header)
+	span.SetTag(clientid.SpanTag, clientID)
 	t0 := time.Now()
 
 	// s.metricsCtx may be nil (NewMetricsContext returns nil when the metrics
@@ -691,7 +693,7 @@ func (s *HttpServer) getOnlineFeaturesRange(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	s.metricsCtx.EmitRangeLookupMetrics(clientID, rangeFeatureVectors)
+	s.metricsCtx.EmitRangeLookupMetrics(rangeFeatureVectors)
 	s.metricsCtx.EmitFVReadMetrics(fvNames, clientID, latencyMs, false)
 	rangeFeaturesRequested := len(request.Features)
 	if rangeFeaturesRequested == 0 {

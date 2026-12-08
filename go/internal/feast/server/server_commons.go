@@ -59,11 +59,11 @@ func NewMetricsContext(client metrics.StatsdClient, config *registry.RepoConfig)
 	}
 }
 
-func (mc *MetricsContext) NewLookupAggregator(clientID string) *metrics.LookupMetricsAggregator {
+func (mc *MetricsContext) NewLookupAggregator() *metrics.LookupMetricsAggregator {
 	if mc == nil || !mc.MissingKeyMetricsEnabled {
 		return nil
 	}
-	return metrics.NewLookupMetricsAggregator(mc.Project, mc.OnlineStore, clientID, mc.Client, mc.SampleRate)
+	return metrics.NewLookupMetricsAggregator(mc.Project, mc.OnlineStore, mc.Client, mc.SampleRate)
 }
 
 func (mc *MetricsContext) EmitFVReadMetrics(fvNames []string, clientID string, latencyMs float64, hasError bool) {
@@ -73,20 +73,20 @@ func (mc *MetricsContext) EmitFVReadMetrics(fvNames []string, clientID string, l
 	mc.FVReadMetrics.Emit(fvNames, clientID, latencyMs, hasError)
 }
 
-func (mc *MetricsContext) EmitLookupMetrics(clientID string, vectors []*onlineserving.FeatureVector) {
+func (mc *MetricsContext) EmitLookupMetrics(vectors []*onlineserving.FeatureVector) {
 	if mc == nil {
 		return
 	}
-	agg := mc.NewLookupAggregator(clientID)
+	agg := mc.NewLookupAggregator()
 	agg.RecordFromFeatureVectors(vectors)
 	agg.Emit()
 }
 
-func (mc *MetricsContext) EmitRangeLookupMetrics(clientID string, vectors []*onlineserving.RangeFeatureVector) {
+func (mc *MetricsContext) EmitRangeLookupMetrics(vectors []*onlineserving.RangeFeatureVector) {
 	if mc == nil {
 		return
 	}
-	agg := mc.NewLookupAggregator(clientID)
+	agg := mc.NewLookupAggregator()
 	agg.RecordFromRangeFeatureVectors(vectors)
 	agg.Emit()
 }

@@ -39,7 +39,7 @@ func (f *fakeStatsdClient) Distribution(name string, value float64, tags []strin
 }
 
 func newTestAggregator(client StatsdClient) *LookupMetricsAggregator {
-	return NewLookupMetricsAggregator("test_project", "redis", "test-client", client, 1.0)
+	return NewLookupMetricsAggregator("test_project", "redis", client, 1.0)
 }
 
 func TestAggregator_AllNotFound(t *testing.T) {
@@ -143,13 +143,13 @@ func TestAggregator_NilSafe(t *testing.T) {
 }
 
 func TestAggregator_NilClient(t *testing.T) {
-	agg := NewLookupMetricsAggregator("p", "r", "test-client", nil, 1.0)
+	agg := NewLookupMetricsAggregator("p", "r", nil, 1.0)
 	assert.Nil(t, agg)
 }
 
 func TestAggregator_Tags(t *testing.T) {
 	fake := &fakeStatsdClient{}
-	agg := NewLookupMetricsAggregator("mlpfs", "eg-valkey", "test-client", fake, 1.0)
+	agg := NewLookupMetricsAggregator("mlpfs", "eg-valkey", fake, 1.0)
 
 	agg.Record("hotel_fv__price", "hotel_fv", serving.FieldStatus_NOT_FOUND)
 	agg.Emit()
@@ -161,7 +161,9 @@ func TestAggregator_Tags(t *testing.T) {
 	assert.Contains(t, tags, "online_store_type:eg-valkey")
 	assert.Contains(t, tags, "feature:hotel_fv__price")
 	assert.Contains(t, tags, "feature_view:hotel_fv")
-	assert.Contains(t, tags, "client_id:test-client")
+	for _, tag := range tags {
+		assert.NotContains(t, tag, "client_id:", "lookup metrics must not be tagged with client_id")
+	}
 }
 
 func TestRecordFromFeatureVectors(t *testing.T) {
@@ -373,7 +375,7 @@ func TestParseLookupSampleRate_InvalidValues(t *testing.T) {
 
 func TestSampling_AdjustsCountsCorrectly(t *testing.T) {
 	fake := &fakeStatsdClient{}
-	agg := NewLookupMetricsAggregator("test_project", "redis", "test-client", fake, 0.5)
+	agg := NewLookupMetricsAggregator("test_project", "redis", fake, 0.5)
 
 	agg.Record("fv__f1", "fv", serving.FieldStatus_NOT_FOUND)
 	agg.Record("fv__f1", "fv", serving.FieldStatus_NOT_FOUND)
@@ -388,7 +390,7 @@ func TestSampling_AdjustsCountsCorrectly(t *testing.T) {
 
 func TestSampling_NoAdjustmentWhenNotSampling(t *testing.T) {
 	fake := &fakeStatsdClient{}
-	agg := NewLookupMetricsAggregator("test_project", "redis", "test-client", fake, 1.0)
+	agg := NewLookupMetricsAggregator("test_project", "redis", fake, 1.0)
 
 	agg.Record("fv__f1", "fv", serving.FieldStatus_NOT_FOUND)
 	agg.Record("fv__f1", "fv", serving.FieldStatus_NOT_FOUND)

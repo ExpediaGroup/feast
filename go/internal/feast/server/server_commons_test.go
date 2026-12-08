@@ -34,7 +34,7 @@ func TestNewLookupAggregator_NilWhenMissingKeyMetricsDisabled(t *testing.T) {
 		Client:                   &fakeStatsdClient{},
 		SampleRate:               1.0,
 	}
-	assert.Nil(t, mc.NewLookupAggregator("test-client"))
+	assert.Nil(t, mc.NewLookupAggregator())
 }
 
 func TestNewLookupAggregator_NonNilWhenMissingKeyMetricsEnabled(t *testing.T) {
@@ -47,7 +47,7 @@ func TestNewLookupAggregator_NonNilWhenMissingKeyMetricsEnabled(t *testing.T) {
 		Client:                   &fakeStatsdClient{},
 		SampleRate:               1.0,
 	}
-	assert.NotNil(t, mc.NewLookupAggregator("test-client"))
+	assert.NotNil(t, mc.NewLookupAggregator())
 }
 
 func TestNewMetricsContext_FVReadMetricsNilWhenFVMetricsDisabled(t *testing.T) {
@@ -74,7 +74,7 @@ func TestNewMetricsContext_LookupMetricsDisabledWhenMissingKeyMetricsDisabled(t 
 	assert.NotNil(t, mc)
 	assert.NotNil(t, mc.FVReadMetrics)
 	assert.False(t, mc.MissingKeyMetricsEnabled)
-	assert.Nil(t, mc.NewLookupAggregator("test-client"))
+	assert.Nil(t, mc.NewLookupAggregator())
 }
 
 func sortedStrings(s []string) []string {

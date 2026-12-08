@@ -28,6 +28,9 @@ const (
 
 	// MaxLength bounds the length of a normalized client id.
 	MaxLength = 64
+
+	// SpanTag is the APM span tag that carries the normalized client id.
+	SpanTag = "client_id"
 )
 
 // FromHTTP returns the normalized client id from the request headers.
@@ -51,6 +54,11 @@ func FromGRPC(ctx context.Context) string {
 // Normalize trims and lowercases raw, replaces any character outside
 // [a-z0-9._-] with '_', and cuts the result to MaxLength. An empty result
 // becomes Unknown.
+//
+// Normalization is lossy: ids that differ only in case or in illegal
+// characters become the same value (for example "svc:a" and "svc/a" both
+// become "svc_a"), as do ids that share their first MaxLength characters.
+// Callers should use ids made of [a-z0-9._-] to keep them distinct.
 func Normalize(raw string) string {
 	trimmed := strings.ToLower(strings.TrimSpace(raw))
 	if trimmed == "" {

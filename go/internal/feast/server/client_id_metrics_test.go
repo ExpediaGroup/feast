@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/DataDog/dd-trace-go/v2/ddtrace/mocktracer"
 	"github.com/feast-dev/feast/go/internal/feast/metrics"
 	"github.com/feast-dev/feast/go/internal/feast/server/clientid"
 	"github.com/feast-dev/feast/go/internal/feast/server/debuglogging"
@@ -58,9 +59,11 @@ func (r *recordingStatsdClient) metricNames() map[string]bool {
 	return names
 }
 
-// assertAllTagged checks that every recorded metric carries exactly one
-// client_id tag with the expected value.
-func (r *recordingStatsdClient) assertAllTagged(t *testing.T, expected string) {
+// assertClientIDTags checks that every fv_read_* metric carries exactly one
+// client_id tag with the expected value, and that no per-feature lookup
+// metric carries one (callers choose the value, so it is kept off the
+// per-feature series to bound cardinality).
+func (r *recordingStatsdClient) assertClientIDTags(t *testing.T, expected string) {
 	t.Helper()
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -72,8 +75,25 @@ func (r *recordingStatsdClient) assertAllTagged(t *testing.T, expected string) {
 				clientTags = append(clientTags, tag)
 			}
 		}
-		assert.Equal(t, []string{"client_id:" + expected}, clientTags, "metric %s", c.name)
+		if strings.HasPrefix(c.name, "mlpfs.featureserver.fv_read_") {
+			assert.Equal(t, []string{"client_id:" + expected}, clientTags, "metric %s", c.name)
+		} else {
+			assert.Empty(t, clientTags, "metric %s", c.name)
+		}
 	}
+}
+
+// assertSpanTagged checks that the handler's span carries the client id.
+func assertSpanTagged(t *testing.T, mt mocktracer.Tracer, operation, expected string) {
+	t.Helper()
+	var found bool
+	for _, span := range mt.FinishedSpans() {
+		if span.OperationName() == operation {
+			found = true
+			assert.Equal(t, expected, span.Tag(clientid.SpanTag))
+		}
+	}
+	assert.True(t, found, "expected a finished %s span", operation)
 }
 
 func newRecordingMetricsContext(rec *recordingStatsdClient) *MetricsContext {
@@ -104,6 +124,8 @@ func TestHttpGetOnlineFeatures_TagsMetricsWithClientID(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			mt := mocktracer.Start()
+			defer mt.Stop()
 			rec := &recordingStatsdClient{}
 			httpServer := GetHttpServer(testRepoBasePath, "")
 			httpServer.metricsCtx = newRecordingMetricsContext(rec)
@@ -120,38 +142,59 @@ func TestHttpGetOnlineFeatures_TagsMetricsWithClientID(t *testing.T) {
 			assert.True(t, names[metrics.FVReadRequestsMetric])
 			assert.True(t, names[metrics.FVReadLatencyMetric])
 			assert.True(t, names[metrics.LookupRequestsMetric])
-			rec.assertAllTagged(t, tc.expected)
+			rec.assertClientIDTags(t, tc.expected)
+			assertSpanTagged(t, mt, "getOnlineFeatures", tc.expected)
 		})
 	}
 }
 
 func TestGrpcGetOnlineFeatures_TagsMetricsWithClientID(t *testing.T) {
-	rec := &recordingStatsdClient{}
-	httpServer := GetHttpServer(testRepoBasePath, "")
-	grpcServer := &grpcServingServiceServer{
-		fs:             httpServer.fs,
-		loggingService: httpServer.loggingService,
-		metricsCtx:     newRecordingMetricsContext(rec),
-		debugLogCfg:    debuglogging.Config{},
-		config:         httpServer.config,
+	tests := []struct {
+		name     string
+		metadata string
+		expected string
+	}{
+		{name: "metadata present", metadata: "Pils-Orchestrator", expected: "pils-orchestrator"},
+		{name: "metadata absent", metadata: "", expected: clientid.Unknown},
 	}
 
-	request := &serving.GetOnlineFeaturesRequest{
-		Kind: &serving.GetOnlineFeaturesRequest_Features{
-			Features: &serving.FeatureList{Val: []string{"driver_hourly_stats:conv_rate"}},
-		},
-		Entities: map[string]*types.RepeatedValue{
-			"driver_id": {Val: []*types.Value{{Val: &types.Value_Int64Val{Int64Val: 1001}}}},
-		},
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			mt := mocktracer.Start()
+			defer mt.Stop()
+			rec := &recordingStatsdClient{}
+			httpServer := GetHttpServer(testRepoBasePath, "")
+			grpcServer := &grpcServingServiceServer{
+				fs:             httpServer.fs,
+				loggingService: httpServer.loggingService,
+				metricsCtx:     newRecordingMetricsContext(rec),
+				debugLogCfg:    debuglogging.Config{},
+				config:         httpServer.config,
+			}
+
+			request := &serving.GetOnlineFeaturesRequest{
+				Kind: &serving.GetOnlineFeaturesRequest_Features{
+					Features: &serving.FeatureList{Val: []string{"driver_hourly_stats:conv_rate"}},
+				},
+				Entities: map[string]*types.RepeatedValue{
+					"driver_id": {Val: []*types.Value{{Val: &types.Value_Int64Val{Int64Val: 1001}}}},
+				},
+			}
+			md := metadata.Pairs("other-key", "x")
+			if tc.metadata != "" {
+				md.Set(clientid.GRPCMetadataKey, tc.metadata)
+			}
+			ctx := metadata.NewIncomingContext(context.Background(), md)
+
+			response, err := grpcServer.GetOnlineFeatures(ctx, request)
+
+			require.NoError(t, err)
+			require.NotNil(t, response)
+			names := rec.metricNames()
+			assert.True(t, names[metrics.FVReadRequestsMetric])
+			assert.True(t, names[metrics.LookupRequestsMetric])
+			rec.assertClientIDTags(t, tc.expected)
+			assertSpanTagged(t, mt, "getOnlineFeatures", tc.expected)
+		})
 	}
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(clientid.GRPCMetadataKey, "Pils-Orchestrator"))
-
-	response, err := grpcServer.GetOnlineFeatures(ctx, request)
-
-	require.NoError(t, err)
-	require.NotNil(t, response)
-	names := rec.metricNames()
-	assert.True(t, names[metrics.FVReadRequestsMetric])
-	assert.True(t, names[metrics.LookupRequestsMetric])
-	rec.assertAllTagged(t, "pils-orchestrator")
 }

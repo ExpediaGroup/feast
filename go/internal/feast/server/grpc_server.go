@@ -93,6 +93,7 @@ func (s *grpcServingServiceServer) GetOnlineFeatures(ctx context.Context, reques
 	fvNames := extractFVNamesFromRequest(featuresOrService.FeaturesRefs, featuresOrService.FeatureService)
 	requestFlagged := debuglogging.RequestFlaggedGRPC(ctx)
 	clientID := clientid.FromGRPC(ctx)
+	span.SetTag(clientid.SpanTag, clientID)
 	t0 := time.Now()
 
 	// s.metricsCtx may be nil (NewMetricsContext returns nil when the metrics
@@ -123,7 +124,7 @@ func (s *grpcServingServiceServer) GetOnlineFeatures(ctx context.Context, reques
 		return nil, errors.GrpcFromError(err)
 	}
 
-	s.metricsCtx.EmitLookupMetrics(clientID, featureVectors)
+	s.metricsCtx.EmitLookupMetrics(featureVectors)
 	s.metricsCtx.EmitFVReadMetrics(fvNames, clientID, latencyMs, false)
 	featuresRequested := len(featuresOrService.FeaturesRefs)
 	if featuresRequested == 0 {
@@ -201,6 +202,7 @@ func (s *grpcServingServiceServer) GetOnlineFeaturesRange(ctx context.Context, r
 	fvNames := extractFVNamesFromRequest(featuresOrService.FeaturesRefs, featuresOrService.FeatureService)
 	requestFlagged := debuglogging.RequestFlaggedGRPC(ctx)
 	clientID := clientid.FromGRPC(ctx)
+	span.SetTag(clientid.SpanTag, clientID)
 	t0 := time.Now()
 
 	// s.metricsCtx may be nil (NewMetricsContext returns nil when the metrics
@@ -235,7 +237,7 @@ func (s *grpcServingServiceServer) GetOnlineFeaturesRange(ctx context.Context, r
 		return nil, errors.GrpcFromError(err)
 	}
 
-	s.metricsCtx.EmitRangeLookupMetrics(clientID, rangeFeatureVectors)
+	s.metricsCtx.EmitRangeLookupMetrics(rangeFeatureVectors)
 	s.metricsCtx.EmitFVReadMetrics(fvNames, clientID, latencyMs, false)
 	rangeFeaturesRequested := len(featuresOrService.FeaturesRefs)
 	if rangeFeaturesRequested == 0 {
