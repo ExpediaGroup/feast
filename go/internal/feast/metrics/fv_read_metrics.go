@@ -28,20 +28,23 @@ func NewFeatureViewReadMetrics(project, onlineStore string, client StatsdClient,
 	}
 }
 
-func (m *FeatureViewReadMetrics) fvTags(fvName string) []string {
-	tags := make([]string, len(m.baseTags)+1)
+func (m *FeatureViewReadMetrics) fvTags(fvName, clientID string) []string {
+	tags := make([]string, len(m.baseTags)+2)
 	copy(tags, m.baseTags)
 	tags[len(m.baseTags)] = "feature_view:" + fvName
+	tags[len(m.baseTags)+1] = "client_id:" + clientID
 	return tags
 }
 
-func (m *FeatureViewReadMetrics) Emit(featureViewNames []string, latencyMs float64, hasError bool) {
+// Emit records latency, request and error counts for each feature view.
+// clientID is the caller's normalized client id (see server/clientid).
+func (m *FeatureViewReadMetrics) Emit(featureViewNames []string, clientID string, latencyMs float64, hasError bool) {
 	if m == nil || m.client == nil {
 		return
 	}
 
 	for _, fvName := range featureViewNames {
-		tags := m.fvTags(fvName)
+		tags := m.fvTags(fvName, clientID)
 		m.client.Distribution(FVReadLatencyMetric, latencyMs, tags, m.sampleRate)
 		m.client.Count(FVReadRequestsMetric, 1, tags, m.sampleRate)
 		if hasError {

@@ -24,6 +24,12 @@ type LookupMetricsAggregator struct {
 	sampleRate       float64
 }
 
+// NewLookupMetricsAggregator creates an aggregator for one request.
+//
+// These per-feature metrics are deliberately not tagged with client_id: the
+// caller chooses that value, and series here already scale with the number of
+// features, so a client_id tag would let callers create unbounded custom
+// metrics. client_id is on the per-feature-view fv_read_* metrics instead.
 func NewLookupMetricsAggregator(
 	project, onlineStore string,
 	client StatsdClient,

@@ -161,6 +161,9 @@ func TestAggregator_Tags(t *testing.T) {
 	assert.Contains(t, tags, "online_store_type:eg-valkey")
 	assert.Contains(t, tags, "feature:hotel_fv__price")
 	assert.Contains(t, tags, "feature_view:hotel_fv")
+	for _, tag := range tags {
+		assert.NotContains(t, tag, "client_id:", "lookup metrics must not be tagged with client_id")
+	}
 }
 
 func TestRecordFromFeatureVectors(t *testing.T) {

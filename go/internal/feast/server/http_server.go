@@ -23,6 +23,7 @@ import (
 	"github.com/feast-dev/feast/go/internal/feast/model"
 	"github.com/feast-dev/feast/go/internal/feast/onlineserving"
 	"github.com/feast-dev/feast/go/internal/feast/registry"
+	"github.com/feast-dev/feast/go/internal/feast/server/clientid"
 	"github.com/feast-dev/feast/go/internal/feast/server/debuglogging"
 	"github.com/feast-dev/feast/go/internal/feast/server/logging"
 	"github.com/feast-dev/feast/go/protos/feast/serving"
@@ -421,6 +422,8 @@ func (s *HttpServer) getOnlineFeatures(w http.ResponseWriter, r *http.Request) {
 
 	fvNames := extractFVNamesFromRequest(request.Features, featureService)
 	requestFlagged := debuglogging.RequestFlaggedHTTP(r.Header)
+	clientID := clientid.FromHTTP(r.Header)
+	span.SetTag(clientid.SpanTag, clientID)
 	t0 := time.Now()
 
 	// s.metricsCtx may be nil (NewMetricsContext returns nil when the metrics
@@ -450,20 +453,20 @@ func (s *HttpServer) getOnlineFeatures(w http.ResponseWriter, r *http.Request) {
 
 	if err != nil {
 		logSpanContext.Error().Err(err).Msg("Error getting feature vector")
-		s.metricsCtx.EmitFVReadMetrics(fvNames, latencyMs, true)
-		EmitDebugRequestLog(logSpanContext, s.debugLogCfg, requestFlagged, debugProject, fvNames,
+		s.metricsCtx.EmitFVReadMetrics(fvNames, clientID, latencyMs, true)
+		EmitDebugRequestLog(logSpanContext, s.debugLogCfg, requestFlagged, clientID, debugProject, fvNames,
 			"http", r.URL.Path, len(request.Features), len(request.Entities), featureVectors, debugOnlineStore, latencyMs, err)
 		writeJSONError(w, fmt.Errorf("Error getting feature vector: %+v", err), http.StatusInternalServerError)
 		return
 	}
 
 	s.metricsCtx.EmitLookupMetrics(featureVectors)
-	s.metricsCtx.EmitFVReadMetrics(fvNames, latencyMs, false)
+	s.metricsCtx.EmitFVReadMetrics(fvNames, clientID, latencyMs, false)
 	featuresRequested := len(request.Features)
 	if featuresRequested == 0 {
 		featuresRequested = len(featureVectors) - len(request.Entities)
 	}
-	EmitDebugRequestLog(logSpanContext, s.debugLogCfg, requestFlagged, debugProject, fvNames,
+	EmitDebugRequestLog(logSpanContext, s.debugLogCfg, requestFlagged, clientID, debugProject, fvNames,
 		"http", r.URL.Path, featuresRequested, len(request.Entities), featureVectors, debugOnlineStore, latencyMs, nil)
 
 	var featureNames []string
@@ -649,6 +652,8 @@ func (s *HttpServer) getOnlineFeaturesRange(w http.ResponseWriter, r *http.Reque
 
 	fvNames := extractFVNamesFromRequest(request.Features, featureService)
 	requestFlagged := debuglogging.RequestFlaggedHTTP(r.Header)
+	clientID := clientid.FromHTTP(r.Header)
+	span.SetTag(clientid.SpanTag, clientID)
 	t0 := time.Now()
 
 	// s.metricsCtx may be nil (NewMetricsContext returns nil when the metrics
@@ -681,20 +686,20 @@ func (s *HttpServer) getOnlineFeaturesRange(w http.ResponseWriter, r *http.Reque
 
 	if err != nil {
 		logSpanContext.Error().Err(err).Msg("Error getting range feature vectors")
-		s.metricsCtx.EmitFVReadMetrics(fvNames, latencyMs, true)
-		EmitDebugRequestLogRange(logSpanContext, s.debugLogCfg, requestFlagged, debugProject, fvNames,
+		s.metricsCtx.EmitFVReadMetrics(fvNames, clientID, latencyMs, true)
+		EmitDebugRequestLogRange(logSpanContext, s.debugLogCfg, requestFlagged, clientID, debugProject, fvNames,
 			"http", r.URL.Path, len(request.Features), rangeFeatureVectors, debugOnlineStore, latencyMs, err)
 		writeJSONError(w, err, http.StatusInternalServerError)
 		return
 	}
 
 	s.metricsCtx.EmitRangeLookupMetrics(rangeFeatureVectors)
-	s.metricsCtx.EmitFVReadMetrics(fvNames, latencyMs, false)
+	s.metricsCtx.EmitFVReadMetrics(fvNames, clientID, latencyMs, false)
 	rangeFeaturesRequested := len(request.Features)
 	if rangeFeaturesRequested == 0 {
 		rangeFeaturesRequested = len(rangeFeatureVectors)
 	}
-	EmitDebugRequestLogRange(logSpanContext, s.debugLogCfg, requestFlagged, debugProject, fvNames,
+	EmitDebugRequestLogRange(logSpanContext, s.debugLogCfg, requestFlagged, clientID, debugProject, fvNames,
 		"http", r.URL.Path, rangeFeaturesRequested, rangeFeatureVectors, debugOnlineStore, latencyMs, nil)
 
 	featureNames, entities, results, err := processFeatureVectors(

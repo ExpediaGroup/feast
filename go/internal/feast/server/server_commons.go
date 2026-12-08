@@ -66,11 +66,11 @@ func (mc *MetricsContext) NewLookupAggregator() *metrics.LookupMetricsAggregator
 	return metrics.NewLookupMetricsAggregator(mc.Project, mc.OnlineStore, mc.Client, mc.SampleRate)
 }
 
-func (mc *MetricsContext) EmitFVReadMetrics(fvNames []string, latencyMs float64, hasError bool) {
+func (mc *MetricsContext) EmitFVReadMetrics(fvNames []string, clientID string, latencyMs float64, hasError bool) {
 	if mc == nil {
 		return
 	}
-	mc.FVReadMetrics.Emit(fvNames, latencyMs, hasError)
+	mc.FVReadMetrics.Emit(fvNames, clientID, latencyMs, hasError)
 }
 
 func (mc *MetricsContext) EmitLookupMetrics(vectors []*onlineserving.FeatureVector) {
@@ -120,6 +120,7 @@ func EmitDebugRequestLog(
 	logger zerolog.Logger,
 	cfg debuglogging.Config,
 	requestFlagged bool,
+	clientID string,
 	project string,
 	fvNames []string,
 	transport string,
@@ -136,6 +137,7 @@ func EmitDebugRequestLog(
 	}
 	debuglogging.Emit(logger, debuglogging.RequestEvent{
 		Project:           project,
+		ClientID:          clientID,
 		FeatureViews:      fvNames,
 		RequestPath:       requestPath,
 		Transport:         transport,
@@ -158,6 +160,7 @@ func EmitDebugRequestLogRange(
 	logger zerolog.Logger,
 	cfg debuglogging.Config,
 	requestFlagged bool,
+	clientID string,
 	project string,
 	fvNames []string,
 	transport string,
@@ -172,11 +175,12 @@ func EmitDebugRequestLogRange(
 		return
 	}
 	debuglogging.Emit(logger, debuglogging.RequestEvent{
-		Project:           project,
-		FeatureViews:      fvNames,
-		RequestPath:       requestPath,
-		Transport:         transport,
-		FeaturesRequested: featuresRequested,
+		Project:               project,
+		ClientID:              clientID,
+		FeatureViews:          fvNames,
+		RequestPath:           requestPath,
+		Transport:             transport,
+		FeaturesRequested:     featuresRequested,
 		FeaturesReturnedCount: len(rangeFeatureVectors),
 		NullFieldCount:        debuglogging.CountNullOrExpiredRange(rangeFeatureVectors),
 		StoreRTTMs:            rttMs,
