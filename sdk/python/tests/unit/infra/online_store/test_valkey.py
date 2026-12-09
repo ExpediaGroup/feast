@@ -1,11 +1,14 @@
 import time
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
 from valkey import Valkey
 
 from feast import Entity, FeatureView, Field, FileSource, RepoConfig, ValueType
+from feast.infra.key_encoding_utils import serialize_entity_key
 from feast.infra.online_stores.eg_valkey import (
     EGValkeyOnlineStore,
     EGValkeyOnlineStoreConfig,
@@ -992,6 +995,144 @@ class TestVectorIndexCreation:
         assert tag_fields[0].name == "__project__"
 
 
+def _create_feature_view_without_vector_field():
+    return FeatureView(
+        name="item_stats",
+        source=FileSource(
+            name="item_source",
+            path="test.parquet",
+            timestamp_field="event_timestamp",
+        ),
+        entities=[Entity(name="item_id")],
+        ttl=timedelta(days=1),
+        schema=[
+            Field(name="item_id", dtype=Int64),
+            Field(name="popularity", dtype=Int64),
+        ],
+    )
+
+
+def _make_non_vector_rows(entity_ids=(1, 2)):
+    now = datetime.now(tz=timezone.utc)
+    return [
+        (
+            EntityKeyProto(
+                join_keys=["item_id"],
+                entity_values=[ValueProto(int64_val=i)],
+            ),
+            {"popularity": ValueProto(int64_val=i * 10)},
+            now,
+            None,
+        )
+        for i in entity_ids
+    ]
+
+
+class TestVectorMetadataOnWrite:
+    """Only feature views with vector fields store the vector search metadata."""
+
+    @staticmethod
+    def _write(store, repo_config, feature_view, data):
+        client = MagicMock()
+        pipe = client.pipeline.return_value.__enter__.return_value
+        pipe.execute.side_effect = [[[None]] * len(data), [1] * len(data)]
+        with patch.object(store, "_get_client", return_value=client):
+            store.online_write_batch(repo_config, feature_view, data, progress=None)
+        written = {c.args[0]: c.kwargs["mapping"] for c in pipe.hset.call_args_list}
+        return client, written
+
+    def test_non_vector_feature_view_omits_vector_metadata(
+        self, valkey_online_store, repo_config_without_docker_connection_string
+    ):
+        feature_view = _create_feature_view_without_vector_field()
+        client, written = self._write(
+            valkey_online_store,
+            repo_config_without_docker_connection_string,
+            feature_view,
+            _make_non_vector_rows(),
+        )
+
+        assert len(written) == 2
+        for mapping in written.values():
+            assert "__project__" not in mapping
+            assert "__entity_key__" not in mapping
+            assert set(mapping) == {
+                f"_ts:{feature_view.name}",
+                _mmh3(f"{feature_view.name}:popularity"),
+            }
+        client.ft.assert_not_called()
+
+    def test_vector_feature_view_stores_vector_metadata(
+        self, valkey_online_store, repo_config_without_docker_connection_string
+    ):
+        repo_config = repo_config_without_docker_connection_string
+        data = _make_vector_rows()
+        _, written = self._write(
+            valkey_online_store,
+            repo_config,
+            _create_feature_view_with_vector_field(),
+            data,
+        )
+
+        assert len(written) == 2
+        for entity_key, _, _, _ in data:
+            mapping = written[
+                _redis_key(
+                    repo_config.project,
+                    entity_key,
+                    entity_key_serialization_version=repo_config.entity_key_serialization_version,
+                )
+            ]
+            assert mapping["__project__"] == repo_config.project.encode()
+            assert mapping["__entity_key__"] == serialize_entity_key(
+                entity_key,
+                entity_key_serialization_version=repo_config.entity_key_serialization_version,
+            )
+            assert "embedding" in mapping
+
+    def test_vector_search_reads_back_written_metadata(
+        self, valkey_online_store, repo_config_without_docker_connection_string
+    ):
+        repo_config = repo_config_without_docker_connection_string
+        feature_view = _create_feature_view_with_vector_field()
+        data = _make_vector_rows()
+        _, written = self._write(valkey_online_store, repo_config, feature_view, data)
+        stored = {key.decode(): mapping for key, mapping in written.items()}
+        doc_id = next(iter(stored))
+
+        client = MagicMock()
+        client.ft.return_value.search.return_value = SimpleNamespace(
+            docs=[SimpleNamespace(id=doc_id, __distance__="0.25")]
+        )
+        pipe = client.pipeline.return_value.__enter__.return_value
+        requests = []
+        pipe.hmget.side_effect = lambda key, fields: requests.append((key, fields))
+        pipe.execute.side_effect = lambda: [
+            [stored[key].get(field) for field in fields] for key, fields in requests
+        ]
+
+        with patch.object(valkey_online_store, "_get_client", return_value=client):
+            results = valkey_online_store.retrieve_online_documents_v2(
+                config=repo_config,
+                table=feature_view,
+                requested_features=["item_name", "embedding"],
+                embedding=[0.1, 0.2, 0.3, 0.4],
+                top_k=1,
+            )
+
+        query = client.ft.return_value.search.call_args.args[0]
+        assert f"@__project__:{{{repo_config.project}}}" in query.query_string()
+        assert len(results) == 1
+        timestamp, entity_key, features = results[0]
+        assert timestamp is not None
+        assert entity_key == data[0][0]
+        assert features["item_name"].string_val == "item_1"
+        assert features["distance"].double_val == 0.25
+        np.testing.assert_array_almost_equal(
+            features["embedding"].float_list_val.val, [0.1, 0.2, 0.3, 0.4], decimal=5
+        )
+
+
 # ============================================================================
 # Vector Support Integration Tests (Docker Required)
 # ============================================================================
@@ -1117,6 +1258,108 @@ def test_valkey_online_write_batch_with_vector_field(
 
     # Verify __entity_key__ is stored for entity key retrieval
     assert b"__entity_key__" in stored_data
+
+
+@pytest.mark.docker
+def test_valkey_online_write_batch_without_vector_field_omits_vector_metadata(
+    repo_config: RepoConfig,
+    valkey_online_store: EGValkeyOnlineStore,
+):
+    feature_view = _create_feature_view_without_vector_field()
+    data = _make_non_vector_rows(entity_ids=(201, 202))
+
+    valkey_online_store.online_write_batch(
+        config=repo_config, table=feature_view, data=data, progress=None
+    )
+
+    redis_client = _make_redis_client(repo_config)
+    for entity_key, _, _, _ in data:
+        stored_data = redis_client.hgetall(
+            _redis_key(
+                repo_config.project,
+                entity_key,
+                entity_key_serialization_version=repo_config.entity_key_serialization_version,
+            )
+        )
+        assert b"__project__" not in stored_data
+        assert b"__entity_key__" not in stored_data
+
+    results = valkey_online_store.online_read(
+        config=repo_config,
+        table=feature_view,
+        entity_keys=[entity_key for entity_key, _, _, _ in data],
+    )
+    assert [features["popularity"].int64_val for _, features in results] == [
+        2010,
+        2020,
+    ]
+
+
+@pytest.mark.docker
+def test_valkey_vector_metadata_kept_when_hash_shared_with_non_vector_feature_view(
+    repo_config: RepoConfig,
+    valkey_online_store: EGValkeyOnlineStore,
+):
+    vector_fv = _create_feature_view_with_vector_field()
+    plain_fv = _create_feature_view_without_vector_field()
+    entity_key = EntityKeyProto(
+        join_keys=["item_id"], entity_values=[ValueProto(int64_val=301)]
+    )
+    now = datetime.now(tz=timezone.utc)
+
+    with patch.object(valkey_online_store, "_create_vector_index_if_not_exists"):
+        for table, values, event_time in [
+            (
+                plain_fv,
+                {"popularity": ValueProto(int64_val=1)},
+                now - timedelta(seconds=10),
+            ),
+            (
+                vector_fv,
+                {
+                    "item_name": ValueProto(string_val="item_301"),
+                    "embedding": ValueProto(
+                        float_list_val=FloatList(val=[0.1, 0.2, 0.3, 0.4])
+                    ),
+                },
+                now,
+            ),
+            (plain_fv, {"popularity": ValueProto(int64_val=2)}, now),
+        ]:
+            valkey_online_store.online_write_batch(
+                config=repo_config,
+                table=table,
+                data=[(entity_key, values, event_time, None)],
+                progress=None,
+            )
+
+    redis_client = _make_redis_client(repo_config)
+    valkey_key_bin = _redis_key(
+        repo_config.project,
+        entity_key,
+        entity_key_serialization_version=repo_config.entity_key_serialization_version,
+    )
+    stored_data = redis_client.hgetall(valkey_key_bin)
+    assert stored_data[b"__project__"] == repo_config.project.encode()
+    assert stored_data[b"__entity_key__"] == serialize_entity_key(
+        entity_key,
+        entity_key_serialization_version=repo_config.entity_key_serialization_version,
+    )
+
+    ((_, plain_features),) = valkey_online_store.online_read(
+        config=repo_config, table=plain_fv, entity_keys=[entity_key]
+    )
+    assert plain_features["popularity"].int64_val == 2
+    ((_, vector_features),) = valkey_online_store.online_read(
+        config=repo_config, table=vector_fv, entity_keys=[entity_key]
+    )
+    assert vector_features["item_name"].string_val == "item_301"
+
+    valkey_online_store.delete_table(repo_config, plain_fv)
+
+    stored_data = redis_client.hgetall(valkey_key_bin)
+    assert _mmh3(f"{plain_fv.name}:popularity") not in stored_data
+    assert {b"__project__", b"__entity_key__", b"embedding"} <= set(stored_data)
 
 
 @pytest.mark.docker
