@@ -753,7 +753,9 @@ class CassandraOnlineStore(OnlineStore):
         partial: bool,
     ):
         """
-        Update schema on DB, by creating and destroying tables accordingly.
+        Update schema on DB: create missing tables, add missing columns to
+        existing sorted feature view tables, and drop deleted tables. Existing
+        regular feature view tables get no DDL.
 
         Args:
             config: The RepoConfig for the current FeatureStore.

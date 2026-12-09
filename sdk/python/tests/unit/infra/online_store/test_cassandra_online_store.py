@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from feast import FeatureView
+from feast import BatchFeatureView, FeatureView, PushSource, StreamFeatureView
 from feast.entity import Entity
 from feast.field import Field
 from feast.infra.offline_stores.dask import DaskOfflineStoreConfig
@@ -368,6 +368,41 @@ def test_update_existing_regular_feature_view_table_issues_no_ddl(
         unit_repo_config,
         {f"{PROJECT}_{regular_feature_view.name}": REGULAR_TABLE_COLUMNS},
         [regular_feature_view],
+    )
+
+    assert executed == []
+
+
+@pytest.mark.parametrize(
+    "feature_view_class, make_source",
+    [
+        (
+            StreamFeatureView,
+            lambda batch_source: PushSource(
+                name="my_push_source", batch_source=batch_source
+            ),
+        ),
+        (BatchFeatureView, lambda batch_source: batch_source),
+    ],
+    ids=["stream", "batch"],
+)
+def test_update_existing_stream_and_batch_feature_view_tables_issue_no_ddl(
+    unit_repo_config, file_source, feature_view_class, make_source
+):
+    feature_view = feature_view_class(
+        name=f"test_{feature_view_class.__name__.lower()}",
+        entities=[Entity(name="entity1", join_keys=["entity1_id"])],
+        source=make_source(file_source),
+        schema=[
+            Field(name="feature1", dtype=Int64),
+            Field(name="feature2", dtype=String),
+        ],
+    )
+
+    executed = _update_with_existing_tables(
+        unit_repo_config,
+        {f"{PROJECT}_{feature_view.name}": REGULAR_TABLE_COLUMNS},
+        [feature_view],
     )
 
     assert executed == []
