@@ -1,4 +1,6 @@
 import textwrap
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -294,3 +296,143 @@ def test_check_no_case_collisions_passes(file_source):
         ],
     )
     CassandraOnlineStore._check_no_case_collisions(fv)
+
+
+UNIT_KEYSPACE = "test_keyspace"
+REGULAR_TABLE_COLUMNS = {
+    "entity_key",
+    "feature_name",
+    "value",
+    "event_ts",
+    "created_ts",
+}
+
+
+@pytest.fixture
+def regular_feature_view(file_source):
+    return FeatureView(
+        name="test_regular_feature_view",
+        entities=[Entity(name="entity1", join_keys=["entity1_id"])],
+        source=file_source,
+        schema=[
+            Field(name="feature1", dtype=Int64),
+            Field(name="feature2", dtype=String),
+        ],
+    )
+
+
+@pytest.fixture
+def unit_repo_config():
+    return RepoConfig(
+        registry=REGISTRY,
+        project=PROJECT,
+        provider=PROVIDER,
+        online_store=CassandraOnlineStoreConfig(
+            hosts=["localhost"], keyspace=UNIT_KEYSPACE
+        ),
+        offline_store=DaskOfflineStoreConfig(),
+        entity_key_serialization_version=3,
+    )
+
+
+def _update_with_existing_tables(config, existing_tables, tables_to_keep):
+    store = CassandraOnlineStore()
+    session = MagicMock()
+    cluster = MagicMock()
+    cluster.metadata.keyspaces = {
+        UNIT_KEYSPACE: SimpleNamespace(
+            tables={
+                name: SimpleNamespace(columns={column: None for column in columns})
+                for name, columns in existing_tables.items()
+            }
+        )
+    }
+    store._cluster = cluster
+    store._keyspace = UNIT_KEYSPACE
+    with patch.object(store, "_get_session", return_value=session):
+        store.update(
+            config=config,
+            tables_to_delete=[],
+            tables_to_keep=tables_to_keep,
+            entities_to_delete=[],
+            entities_to_keep=[],
+            partial=False,
+        )
+    return [c.args[0] for c in session.execute.call_args_list]
+
+
+def test_update_existing_regular_feature_view_table_issues_no_ddl(
+    unit_repo_config, regular_feature_view
+):
+    executed = _update_with_existing_tables(
+        unit_repo_config,
+        {f"{PROJECT}_{regular_feature_view.name}": REGULAR_TABLE_COLUMNS},
+        [regular_feature_view],
+    )
+
+    assert executed == []
+
+
+def test_update_existing_sorted_feature_view_table_adds_missing_columns(
+    unit_repo_config, regular_feature_view, sorted_feature_view
+):
+    executed = _update_with_existing_tables(
+        unit_repo_config,
+        {
+            f"{PROJECT}_{regular_feature_view.name}": REGULAR_TABLE_COLUMNS,
+            f"{PROJECT}_{sorted_feature_view.name}": {
+                "entity_key",
+                "feature1",
+                "sort_key1",
+                "sort_key2",
+                "event_ts",
+                "created_ts",
+            },
+        },
+        [regular_feature_view, sorted_feature_view],
+    )
+
+    assert executed == [
+        f'ALTER TABLE "{UNIT_KEYSPACE}"."{PROJECT}_{sorted_feature_view.name}" '
+        f"ADD (feature2 BLOB)"
+    ]
+
+
+def test_update_existing_sorted_feature_view_table_unchanged_issues_no_ddl(
+    unit_repo_config, sorted_feature_view
+):
+    executed = _update_with_existing_tables(
+        unit_repo_config,
+        {
+            f"{PROJECT}_{sorted_feature_view.name}": {
+                "entity_key",
+                "feature1",
+                "feature2",
+                "sort_key1",
+                "sort_key2",
+                "event_ts",
+                "created_ts",
+            },
+        },
+        [sorted_feature_view],
+    )
+
+    assert executed == []
+
+
+def test_update_creates_missing_tables(
+    unit_repo_config, regular_feature_view, sorted_feature_view
+):
+    executed = _update_with_existing_tables(
+        unit_repo_config, {}, [regular_feature_view, sorted_feature_view]
+    )
+
+    regular_fqtable = f'"{UNIT_KEYSPACE}"."{PROJECT}_{regular_feature_view.name}"'
+    sorted_fqtable = f'"{UNIT_KEYSPACE}"."{PROJECT}_{sorted_feature_view.name}"'
+    assert len(executed) == 2
+    assert f"CREATE TABLE IF NOT EXISTS {regular_fqtable}" in executed[0]
+    assert "PRIMARY KEY ((entity_key), feature_name)" in executed[0]
+    assert executed[1] == CassandraOnlineStore()._build_sorted_table_cql(
+        PROJECT, sorted_feature_view, sorted_fqtable
+    )
+    assert not any("ALTER" in cql for cql in executed)
