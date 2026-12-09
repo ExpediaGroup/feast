@@ -740,11 +740,12 @@ class EGValkeyOnlineStore(OnlineStore):
                     entity_hset = dict()
                     entity_hset[ts_key] = ts.SerializeToString()
                     # Store project and entity key for vector search
-                    entity_hset["__project__"] = project.encode()
-                    entity_hset["__entity_key__"] = serialize_entity_key(
-                        entity_key,
-                        entity_key_serialization_version=config.entity_key_serialization_version,
-                    )
+                    if vector_fields:
+                        entity_hset["__project__"] = project.encode()
+                        entity_hset["__entity_key__"] = serialize_entity_key(
+                            entity_key,
+                            entity_key_serialization_version=config.entity_key_serialization_version,
+                        )
 
                     for feature_name, val in values.items():
                         if feature_name in vector_fields:

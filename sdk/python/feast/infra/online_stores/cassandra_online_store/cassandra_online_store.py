@@ -753,7 +753,9 @@ class CassandraOnlineStore(OnlineStore):
         partial: bool,
     ):
         """
-        Update schema on DB, by creating and destroying tables accordingly.
+        Update schema on DB: create missing tables, add missing columns to
+        existing sorted feature view tables, and drop deleted tables. Existing
+        regular feature view tables get no DDL.
 
         Args:
             config: The RepoConfig for the current FeatureStore.
@@ -763,10 +765,10 @@ class CassandraOnlineStore(OnlineStore):
         project = config.project
 
         for table in tables_to_keep:
-            if self._table_exists(config, project, table):
-                self._alter_table(config, project, table)
-            else:
+            if not self._table_exists(config, project, table):
                 self._create_table(config, project, table)
+            elif isinstance(table, SortedFeatureView):
+                self._alter_table(config, project, table)
         for table in tables_to_delete:
             self._drop_table(config, project, table)
 
@@ -995,7 +997,7 @@ class CassandraOnlineStore(OnlineStore):
         ks_meta = self._cluster.metadata.keyspaces[self._keyspace]
         return plain_table_name in ks_meta.tables
 
-    def _alter_table(self, config: RepoConfig, project: str, table: FeatureView):
+    def _alter_table(self, config: RepoConfig, project: str, table: SortedFeatureView):
         self._check_no_case_collisions(table)
         session = self._get_session(config)
         fqtable, plain_table_name = self._resolve_table_names(config, project, table)
@@ -1020,11 +1022,9 @@ class CassandraOnlineStore(OnlineStore):
         # Sort-key columns on a SortedFeatureView need typed CQL columns
         # (BIGINT, TIMESTAMP, etc.) for clustering order. Non-sort-key features
         # are stored as BLOB. Mirrors _build_sorted_table_cql.
-        sort_key_names_canonical = (
-            {_canonical_column_name(sk.name) for sk in table.sort_keys}
-            if isinstance(table, SortedFeatureView)
-            else set()
-        )
+        sort_key_names_canonical = {
+            _canonical_column_name(sk.name) for sk in table.sort_keys
+        }
 
         col_defs_parts = []
         new_col_names = []

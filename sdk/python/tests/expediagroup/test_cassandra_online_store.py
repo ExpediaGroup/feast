@@ -7,7 +7,7 @@ import pytest
 from cassandra import InvalidRequest, WriteTimeout, WriteType
 from cassandra.cluster import Cluster
 
-from feast import Entity, Field, FileSource, RepoConfig, ValueType, utils
+from feast import Entity, FeatureView, Field, FileSource, RepoConfig, ValueType, utils
 from feast.infra.offline_stores.dask import DaskOfflineStoreConfig
 from feast.infra.online_stores.cassandra_online_store.cassandra_online_store import (
     CASSANDRA_MAX_TTL,
@@ -1064,6 +1064,61 @@ def test_update_noop_when_schema_unchanged(
     }
 
     assert before == after
+
+
+def test_update_does_not_alter_existing_regular_feature_view_table(
+    cassandra_session, repo_config, online_store
+):
+    session, keyspace = cassandra_session
+
+    def _fv(feature_names):
+        return FeatureView(
+            name="fv_regular_no_alter_test",
+            entities=[Entity(name="id", join_keys=["id"])],
+            source=FileSource(name="src", path="x.parquet", timestamp_field="ts"),
+            schema=[Field(name=name, dtype=String) for name in feature_names],
+        )
+
+    def _update(fv):
+        online_store.update(
+            config=repo_config,
+            tables_to_delete=[],
+            tables_to_keep=[fv],
+            entities_to_delete=[],
+            entities_to_keep=[],
+            partial=False,
+        )
+
+    fv1 = _fv(["f1"])
+    _update(fv1)
+
+    online_store_table = (
+        online_store._fq_table_name(
+            keyspace,
+            repo_config.project,
+            fv1,
+            repo_config.online_store.table_name_format_version,
+        )
+        .split(".", 1)[1]
+        .strip('"')
+    )
+
+    def _columns():
+        return {
+            r.column_name
+            for r in session.execute(
+                f"SELECT column_name FROM system_schema.columns "
+                f"WHERE keyspace_name='{keyspace}' AND table_name='{online_store_table}';"
+            )
+        }
+
+    expected = {"entity_key", "feature_name", "value", "event_ts", "created_ts"}
+    assert _columns() == expected
+
+    _update(fv1)
+    _update(_fv(["f1", "f2"]))
+
+    assert _columns() == expected
 
 
 def test_resolve_table_names_v2_preserves_case(
